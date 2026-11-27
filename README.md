@@ -8,7 +8,7 @@ A private meeting workspace you open in a browser. Build an agenda, invite up to
 
 Open the hosted site and choose **Try an example meeting**. The sample has four agenda items, minutes, a decision, an action, and a draft poll. You can edit it without verification. To start a new meeting or invite people, enter your name and complete human verification.
 
-The standalone deployment is pending. You can [try the current private meeting workflow on Agenduhs](https://agenduhs.com/private-meeting?utm_source=github&utm_medium=referral&utm_campaign=agenduhs-local) now, or run this repo locally using the steps below. The example mode shown in the screenshots belongs to this standalone repo.
+The standalone deployment is pending. You can [try the current private meeting workflow on Agenduhs](https://agenduhs.com/private-meeting?utm_source=github&utm_medium=referral&utm_campaign=agenduhs-local) now. The example mode shown in the screenshots belongs to this standalone repo.
 
 ![Example meeting workspace](docs/screenshots/workspace.png)
 
@@ -35,6 +35,12 @@ Requires Node.js 22 or later for the operator. Visitors only need a modern brows
 3. `npm run dev` and open `http://localhost:3000`.
 
 For production, run `npm run build` then `npm run start` behind HTTPS. Deploy as **one Node process**. Rooms and verification tokens are held in process memory, so multiple independent instances will not share collaboration state. Configure a TURN service if people must connect through restrictive networks. HTTPS is required for dependable WebRTC and clipboard access on remote devices.
+
+## Hosted web release
+
+`render.yaml` prepares a single Node web service. Once connected to a Render account, it builds from this repository and gives visitors a public HTTPS link; visitors do not need Node or a GitHub account. The deployment asks for a Cloudflare Turnstile site key and matching secret. Create a production widget for the exact hosted domain (and any later custom domain); do not use Cloudflare's test keys in production. Both variables must be present before the build so the client widget and server verification match.
+
+The Blueprint selects Render's free plan to make an initial public preview possible without a paid service. Render can suspend a free service after 15 minutes without incoming traffic and may restart it. Connected browsers poll the signaling service while collaboration is open, but a restart still ends active invitations because room state lives only in that process. Everyone should download a Markdown copy before leaving. For a dependable public release, move the service to an always-on plan while keeping it at one instance. Do not scale to multiple instances without replacing the in-memory signaling store.
 
 ## Markdown file format
 
