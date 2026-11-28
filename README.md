@@ -21,7 +21,18 @@ Codes expire after ten minutes and contain network connection details. Share the
 ### Other platform builds
 
 - Android can be built with the Android SDK, NDK, and Java. Run `npm run tauri -- android init --ci`, `npm run android:prepare`, then `npm run tauri -- android build --debug --apk --target aarch64` for a test APK. On Android 17 and later, the app asks for local network access when you start pairing. Google Play distribution needs a release signing key.
-- The [Apple builds workflow](https://github.com/stamandster/agenduhs-local/actions/workflows/apple-builds.yml) builds a universal macOS app and an iOS simulator app on macOS. Public macOS distribution needs signing and notarization. Installing on a physical iPhone requires Apple signing and provisioning.
+- Build the Apple apps on a local Mac with Xcode and the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/). The macOS test app needs no distribution identity. Public distribution needs signing and notarization. Installing on a physical iPhone requires Apple signing and provisioning.
+
+```sh
+npm ci
+rustup target add aarch64-apple-darwin x86_64-apple-darwin aarch64-apple-ios-sim
+npm run tauri -- build --target universal-apple-darwin --bundles app
+npm run tauri -- ios init --ci --skip-targets-install
+node scripts/prepare-ios.mjs
+npm run tauri -- ios build --debug --target aarch64-sim --no-sign
+```
+
+The Mac app is in `src-tauri/target/universal-apple-darwin/release/bundle/macos`. The iPhone simulator app is in `src-tauri/gen/apple/build/arm64-sim`.
 
 ### Build the desktop app
 
