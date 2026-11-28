@@ -4,9 +4,19 @@ A private meeting workspace you open in a browser. Build an agenda, invite up to
 
 ![Agenduhs Local landing page](docs/screenshots/landing.png)
 
-## Run it on Windows
+## Windows desktop app
 
-1. Download **Agenduhs-Local-Windows-x64.zip** from [Releases](https://github.com/stamandster/agenduhs-local/releases/latest).
+Download **Agenduhs-Local.exe** from [Releases](https://github.com/stamandster/agenduhs-local/releases/latest) and double-click it. Agenduhs Local opens in its own app window. Windows x64 with WebView2 is required. The app works offline without a Node runtime or a server. It opens and saves the same Markdown meeting files as Agenduhs and exports PDF and DOCX through the Windows Save As dialog. Live collaboration is available in the web edition.
+
+The executable is unsigned. Save a Markdown copy before closing the app to keep your work.
+
+### Build the desktop app
+
+Install the [Tauri build prerequisites](https://v2.tauri.app/start/prerequisites/), run `npm ci`, then run `npm run desktop:build` from the Visual Studio Developer PowerShell. The executable is at `src-tauri/target/release/agenduhs-local.exe`. The Rust app embeds the shared meeting interface and assets.
+
+## Earlier Windows browser package
+
+1. Download **Agenduhs-Local-Windows-x64.zip** from [version 0.1.0](https://github.com/stamandster/agenduhs-local/releases/tag/v0.1.0).
 2. Extract the ZIP and double-click **Start Agenduhs Local.cmd**. The meeting opens in your usual browser. Enter your name to start.
 3. Keep the launcher window open while you work. Download a Markdown copy before closing the browser tab or stopping the app.
 

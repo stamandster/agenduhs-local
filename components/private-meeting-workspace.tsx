@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
 import Image from "next/image";
 import QRCode from "qrcode";
 import { AlertCircle, ArrowDown, ArrowRight, ArrowUp, CheckCircle2, Clock3, Copy, Download, FileUp, Plus, Trash2, UserPlus, X } from "lucide-react";
@@ -16,6 +17,12 @@ import { privateMeetingDocx, privateMeetingPdf } from "@/lib/private-meeting-exp
 import { examplePrivateMeeting } from "@/lib/private-example";
 
 const portableMode = process.env.NEXT_PUBLIC_AGENDUHS_PORTABLE === "1";
+const desktopMode = process.env.NEXT_PUBLIC_AGENDUHS_DESKTOP === "1";
+
+async function saveDesktopFile(blob: Blob, filename: string) {
+  const bytes = Array.from(new Uint8Array(await blob.arrayBuffer()));
+  return invoke<boolean>("save_record", { filename, bytes });
+}
 
 function fileStem(title: string) {
   return title.normalize("NFKD").replace(/[^a-zA-Z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 55) || "private-meeting";
@@ -44,7 +51,11 @@ function saveRecordFile(blob: Blob, filename: string) {
 }
 
 type PrivateTab = "agenda" | "people" | "manage";
-const privateTabs: { id: PrivateTab; label: string }[] = [{ id: "agenda", label: "Agenda" }, { id: "people", label: "People" }, { id: "manage", label: "Manage meeting" }];
+const privateTabs: { id: PrivateTab; label: string }[] = [
+  { id: "agenda", label: "Agenda" },
+  ...(!desktopMode ? [{ id: "people" as const, label: "People" }] : []),
+  { id: "manage", label: "Manage meeting" },
+];
 function initials(value: string) { const words = value.trim().split(/\s+/).filter(Boolean); return (words.length > 1 ? `${words[0][0]}${words.at(-1)![0]}` : words[0]?.slice(0, 2) || "?").toLocaleUpperCase(); }
 function avatarColor(value: string) { let hash = 0; for (const character of value) hash = (hash * 31 + character.charCodeAt(0)) >>> 0; return `hsl(${(hash * 137 + 165) % 360} 47% 33%)`; }
 
@@ -108,7 +119,7 @@ export function PrivateMeetingWorkspace() {
   useEffect(() => {
     mountedRef.current = true;
     const params = new URLSearchParams(location.search);
-    const room = params.get("room");
+    const room = desktopMode ? null : params.get("room");
     const demo = params.get("demo") === "1" && !room;
     let active = true;
     queueMicrotask(() => { if (active) { setIncomingInvite(!!room); setExampleMode(demo); setRouteReady(true); } });
@@ -135,7 +146,7 @@ export function PrivateMeetingWorkspace() {
     if (!incomingInvite) {
       if (exampleMode) {
         setMeeting(examplePrivateMeeting(enteredName)); setLocalVoterId(crypto.randomUUID()); setIdentityReady(true); setDirty(true); setShareNeedsVerification(!portableMode);
-        history.replaceState(null, "", "/meet");
+        history.replaceState(null, "", desktopMode ? "/" : "/meet");
         return;
       }
       if (!portableMode && !turnstileToken) { setError("Complete the verification before continuing."); return; }
@@ -271,9 +282,20 @@ export function PrivateMeetingWorkspace() {
     finally { if (fileInput.current) fileInput.current.value = ""; }
   }
 
-  function download() {
+  async function download() {
     const next = { ...meeting, revision: meeting.revision + 1 };
-    saveMarkdownFile(privateMeetingMarkdown(next), `${fileStem(next.title)}-r${String(next.revision).padStart(3, "0")}.md`);
+    const markdown = privateMeetingMarkdown(next);
+    const filename = `${fileStem(next.title)}-r${String(next.revision).padStart(3, "0")}.md`;
+    if (desktopMode) {
+      try {
+        if (!(await saveDesktopFile(new Blob([markdown]), filename))) return;
+        setMeeting(next);
+        setDirty(false);
+        setMessage("Markdown saved. Open it from Manage meeting to continue working later.");
+      } catch (cause) { setError(String(cause)); }
+      return;
+    }
+    saveMarkdownFile(markdown, filename);
     sessionRef.current?.update(meeting, next);
     setMeeting(next);
     setDirty(false);
@@ -287,16 +309,29 @@ export function PrivateMeetingWorkspace() {
     setError("");
     try {
       const blob = format === "pdf" ? await privateMeetingPdf(meeting) : await privateMeetingDocx(meeting);
-      saveRecordFile(blob, `${fileStem(meeting.title)}-record.${format}`);
-      setMessage(`${label} download started. Download the Markdown file too if you want to reopen and edit this meeting later.`);
+      const filename = `${fileStem(meeting.title)}-record.${format}`;
+      if (desktopMode) {
+        if (await saveDesktopFile(blob, filename)) setMessage(`${label} saved. Save a Markdown copy to reopen and edit this meeting later.`);
+      } else {
+        saveRecordFile(blob, filename);
+        setMessage(`${label} download started. Download the Markdown file too if you want to reopen and edit this meeting later.`);
+      }
     } catch (cause) {
       setError(cause instanceof Error ? `Could not create ${label}: ${cause.message}` : `Could not create ${label}.`);
     } finally { setExporting(null); }
   }
 
-  function downloadExample() {
+  async function downloadExample() {
     const example = examplePrivateMeeting();
-    saveMarkdownFile(privateMeetingMarkdown(example), "agenduhs-private-meeting-example.md");
+    const markdown = privateMeetingMarkdown(example);
+    const filename = "agenduhs-private-meeting-example.md";
+    if (desktopMode) {
+      try {
+        if (await saveDesktopFile(new Blob([markdown]), filename)) setMessage("Example Markdown saved. Open it here to try editing a meeting.");
+      } catch (cause) { setError(String(cause)); }
+      return;
+    }
+    saveMarkdownFile(markdown, filename);
     setMessage("Example Markdown downloaded. Open it here to try editing a meeting, or use it in a Markdown app.");
   }
 
@@ -399,19 +434,19 @@ export function PrivateMeetingWorkspace() {
         <div className="private-meeting-heading-main">
           <p className="eyebrow">PRIVATE WORKSPACE</p>
           <MeetingHeadingEdit label="title" value={meeting.title} placeholder="Untitled meeting" editable={canManage} maxLength={120} onSave={(title) => { change({ ...meeting, title }); return true; }} />
-          <MeetingHeadingEdit label="description" value={meeting.description} placeholder="Work in this browser tab. Download a Markdown copy to keep the meeting." editable={canManage} maxLength={4000} onSave={(description) => { change({ ...meeting, description }); return true; }} />
+          <MeetingHeadingEdit label="description" value={meeting.description} placeholder={desktopMode ? "Save a Markdown copy to keep the meeting." : "Work in this browser tab. Download a Markdown copy to keep the meeting."} editable={canManage} maxLength={4000} onSave={(description) => { change({ ...meeting, description }); return true; }} />
           {identityReady && <div className="meeting-meta">
             <span><Clock3 size={16} aria-hidden="true" />{scheduledLabel}</span>
             <span>Created by {meeting.hostName || "an earlier private meeting"}</span>
-            <button type="button" className="presence-trigger" onClick={openPeople} aria-label={`View people online: ${onlinePeople.length}`}>
+            {!desktopMode && <button type="button" className="presence-trigger" onClick={openPeople} aria-label={`View people online: ${onlinePeople.length}`}>
               <span className="presence-label" aria-hidden="true">Online</span>
               <span className="presence-stack">{onlinePeople.slice(0, 5).map((person) => <span className="presence-avatar" key={person.id} style={{ backgroundColor: avatarColor(person.id) }} title={`${person.name} · ${person.role}`} aria-hidden="true">{initials(person.name)}</span>)}{onlinePeople.length > 5 && <span className="presence-overflow" aria-hidden="true">+{onlinePeople.length - 5}</span>}</span>
-            </button>
+            </button>}
           </div>}
         </div>
-        {identityReady && <div className="private-heading-actions"><span className={`status-pill status-${meeting.status === "planned" ? "pre-meeting" : meeting.status === "live" ? "in-progress" : "completed"}`}>{meeting.status === "planned" ? "Planned" : meeting.status === "live" ? "In progress" : "Completed"}</span><Button type="button" variant="secondary" onClick={openPeople}><UserPlus size={16} aria-hidden="true" /> {canManage && !portableMode ? "Invite people" : "View people"}</Button></div>}
+        {identityReady && <div className="private-heading-actions"><span className={`status-pill status-${meeting.status === "planned" ? "pre-meeting" : meeting.status === "live" ? "in-progress" : "completed"}`}>{meeting.status === "planned" ? "Planned" : meeting.status === "live" ? "In progress" : "Completed"}</span>{!desktopMode && <Button type="button" variant="secondary" onClick={openPeople}><UserPlus size={16} aria-hidden="true" /> {canManage && !portableMode ? "Invite people" : "View people"}</Button>}</div>}
       </section>
-      {identityReady && <div className="private-warning" role="note"><strong>Download before you leave.</strong> Closing this tab clears its working copy. {collaborationOpen && "Others may keep their copies. "}Check that each Markdown download completes, and keep an older revision for recovery.</div>}
+      {identityReady && <div className="private-warning" role="note"><strong>{desktopMode ? "Save before you leave." : "Download before you leave."}</strong> {desktopMode ? "Closing the app clears its working copy. Save a Markdown file to reopen this meeting later." : "Closing this tab clears its working copy. Check that each Markdown download completes, and keep an older revision for recovery."} {collaborationOpen && "Others may keep their copies."}</div>}
       {identityReady && !confirmation && notice && <div className={`private-feedback${noticeError ? " private-feedback-error" : ""}`} role={noticeError ? "alert" : "status"} aria-live={noticeError ? "assertive" : "polite"}>{noticeError ? <AlertCircle size={19} aria-hidden="true" /> : <CheckCircle2 size={19} aria-hidden="true" />}<span>{notice}</span><button type="button" className="icon-button" aria-label="Dismiss notification" onClick={() => { setMessage(""); setError(""); }}><X size={16} /></button></div>}
       {identityReady && <div className="private-workspace-grid"><div className="private-workspace-main">
       <div className="private-tabbar"><div className="workspace-tabs" role="tablist" aria-label="Private meeting sections" onKeyDown={handleTabKey}>{privateTabs.map((tab) => <button type="button" role="tab" id={`private-tab-${tab.id}`} aria-controls={`private-panel-${tab.id}`} aria-selected={activeTab === tab.id} tabIndex={activeTab === tab.id ? 0 : -1} key={tab.id} onClick={() => selectTab(tab.id)}>{tab.label}</button>)}</div></div>
@@ -437,7 +472,7 @@ export function PrivateMeetingWorkspace() {
         </article>)}
       </section>
       </div>
-      <div className="private-tab-panel" role="tabpanel" id="private-panel-people" aria-labelledby="private-tab-people" hidden={activeTab !== "people"}>
+      {!desktopMode && <div className="private-tab-panel" role="tabpanel" id="private-panel-people" aria-labelledby="private-tab-people" hidden={activeTab !== "people"}>
         <div className="tab-intro"><h2>People</h2><p>See who is connected and share the invite when you are ready.</p></div>
         <div className="private-people-layout">
           <section className="private-panel private-roster" aria-labelledby="private-roster-heading"><h2 id="private-roster-heading">People online</h2><p>{onlinePeople.length} {onlinePeople.length === 1 ? "person" : "people"} in this meeting</p><ul className="presence-list">{onlinePeople.map((person) => <li className="presence-person" key={person.id}><span className="presence-avatar" style={{ backgroundColor: avatarColor(person.id) }} aria-hidden="true">{initials(person.name)}</span><div><strong>{person.name}{person.id === (localPeerId || "local") ? " (you)" : ""}</strong><span>{person.role}</span></div></li>)}</ul>
@@ -450,7 +485,7 @@ export function PrivateMeetingWorkspace() {
           {peerStatus.error && <p className="form-error" role="alert">{peerStatus.error}</p>}
           </div></div></section>
         </div>
-      </div>
+      </div>}
       <div className="private-tab-panel" role="tabpanel" id="private-panel-manage" aria-labelledby="private-tab-manage" hidden={activeTab !== "manage"}>
       <div className="private-manage-head"><div className="tab-intro"><h2>Manage meeting</h2><p>Update the details and work with local meeting files.</p></div><div className="private-toolbar">{canManage && <><Button type="button" variant="secondary" onClick={() => dirty || hasSession ? setConfirmation({ kind: "new" }) : startNewMeeting()}>New meeting</Button><Button type="button" variant="secondary" onClick={() => fileInput.current?.click()}><FileUp size={16} aria-hidden="true" /> Open Markdown</Button><Button type="button" variant="secondary" onClick={downloadExample}><Download size={16} aria-hidden="true" /> Example Markdown</Button><input ref={fileInput} className="sr-only" type="file" accept=".md,text/markdown,text/plain" aria-label="Choose a private meeting Markdown file" onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ""; if (file) { if (dirty || hasSession) setConfirmation({ kind: "open", file }); else void openFile(file); } }} /></>}</div></div>
       <section className="private-panel" aria-labelledby="private-details-heading">
@@ -468,9 +503,9 @@ export function PrivateMeetingWorkspace() {
         </div>
       </section>
       </div>
-      <div className="private-bottom-save"><span>{dirty ? "Changes in this tab have not been downloaded as Markdown." : `Revision ${meeting.revision} was downloaded. Keep the Markdown file to reopen this meeting.`}</span><div className="private-record-downloads"><Button type="button" onClick={download}><Download size={16} aria-hidden="true" /> Markdown</Button><Button type="button" variant="secondary" disabled={!!exporting} onClick={() => void downloadRecord("pdf")}>{exporting === "pdf" ? "Creating…" : "PDF"}</Button><Button type="button" variant="secondary" disabled={!!exporting} onClick={() => void downloadRecord("docx")}>{exporting === "docx" ? "Creating…" : "DOCX"}</Button></div></div>
+      <div className="private-bottom-save"><span>{dirty ? "There are unsaved changes." : `Revision ${meeting.revision} is ready to reopen from Markdown.`}</span><div className="private-record-downloads"><Button type="button" onClick={download}><Download size={16} aria-hidden="true" /> Markdown</Button><Button type="button" variant="secondary" disabled={!!exporting} onClick={() => void downloadRecord("pdf")}>{exporting === "pdf" ? "Creating…" : "PDF"}</Button><Button type="button" variant="secondary" disabled={!!exporting} onClick={() => void downloadRecord("docx")}>{exporting === "docx" ? "Creating…" : "DOCX"}</Button></div></div>
       </>}
-      </div><aside className="private-workspace-rail" aria-label="Meeting at a glance"><div className="rail-block meeting-glance"><div className="section-kicker">MEETING AT A GLANCE</div><div className="rail-stat"><strong>{meeting.topics.length}</strong><span>agenda topics</span></div><div className="rail-stat"><strong>{plannedMinutes}</strong><span>planned minutes</span></div><div className="rail-divider" /><div className="rail-small"><span>Decisions</span><strong>{decisionCount}</strong></div><div className="rail-small"><span>Action items</span><strong>{actionCount}</strong></div><div className="private-record-downloads"><Button onClick={download}><Download size={16} aria-hidden="true" /> Markdown</Button><Button variant="secondary" disabled={!!exporting} onClick={() => void downloadRecord("pdf")}>{exporting === "pdf" ? "Creating…" : "PDF"}</Button><Button variant="secondary" disabled={!!exporting} onClick={() => void downloadRecord("docx")}>{exporting === "docx" ? "Creating…" : "DOCX"}</Button></div><p className="private-rail-save-status">{dirty ? "Changes in this tab have not been downloaded as Markdown." : `Revision ${meeting.revision} was downloaded. Keep the Markdown file to reopen this meeting.`}</p></div><p className="private-rail-note"><strong>Download before you leave.</strong> Closing this tab clears its working copy. {collaborationOpen && "Others may keep their copies. "}Check each download and keep an older revision for recovery.</p></aside></div>}
+      </div><aside className="private-workspace-rail" aria-label="Meeting at a glance"><div className="rail-block meeting-glance"><div className="section-kicker">MEETING AT A GLANCE</div><div className="rail-stat"><strong>{meeting.topics.length}</strong><span>agenda topics</span></div><div className="rail-stat"><strong>{plannedMinutes}</strong><span>planned minutes</span></div><div className="rail-divider" /><div className="rail-small"><span>Decisions</span><strong>{decisionCount}</strong></div><div className="rail-small"><span>Action items</span><strong>{actionCount}</strong></div><div className="private-record-downloads"><Button onClick={download}><Download size={16} aria-hidden="true" /> Markdown</Button><Button variant="secondary" disabled={!!exporting} onClick={() => void downloadRecord("pdf")}>{exporting === "pdf" ? "Creating…" : "PDF"}</Button><Button variant="secondary" disabled={!!exporting} onClick={() => void downloadRecord("docx")}>{exporting === "docx" ? "Creating…" : "DOCX"}</Button></div><p className="private-rail-save-status">{dirty ? "There are unsaved changes." : `Revision ${meeting.revision} is ready to reopen from Markdown.`}</p></div><p className="private-rail-note"><strong>{desktopMode ? "Save before you leave." : "Download before you leave."}</strong> {desktopMode ? "Save Markdown to reopen the meeting." : "Closing this tab clears its working copy. Check each download and keep an older revision for recovery."}</p></aside></div>}
     </div>
     </main>
   </>;

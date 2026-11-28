@@ -8,3 +8,5 @@ data/
 next-env.d.ts
 *.log
 dist/
+src-tauri/target/
+src-tauri/gen/
