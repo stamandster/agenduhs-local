@@ -1,7 +1,6 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { invoke } from "@tauri-apps/api/core";
 import Image from "next/image";
 import QRCode from "qrcode";
 import { AlertCircle, ArrowDown, ArrowRight, ArrowUp, CheckCircle2, Clock3, Copy, Download, FileUp, Plus, Trash2, UserPlus, X } from "lucide-react";
@@ -20,8 +19,19 @@ const portableMode = process.env.NEXT_PUBLIC_AGENDUHS_PORTABLE === "1";
 const desktopMode = process.env.NEXT_PUBLIC_AGENDUHS_DESKTOP === "1";
 
 async function saveDesktopFile(blob: Blob, filename: string) {
-  const bytes = Array.from(new Uint8Array(await blob.arrayBuffer()));
-  return invoke<boolean>("save_record", { filename, bytes });
+  const [{ save }, { writeFile }] = await Promise.all([
+    import("@tauri-apps/plugin-dialog"),
+    import("@tauri-apps/plugin-fs"),
+  ]);
+  const extension = filename.split(".").at(-1)!;
+  const path = await save({
+    title: "Save meeting record",
+    defaultPath: filename,
+    filters: [{ name: extension.toUpperCase(), extensions: [extension] }],
+  });
+  if (!path) return false;
+  await writeFile(path, new Uint8Array(await blob.arrayBuffer()));
+  return true;
 }
 
 function fileStem(title: string) {
@@ -53,7 +63,7 @@ function saveRecordFile(blob: Blob, filename: string) {
 type PrivateTab = "agenda" | "people" | "manage";
 const privateTabs: { id: PrivateTab; label: string }[] = [
   { id: "agenda", label: "Agenda" },
-  ...(!desktopMode ? [{ id: "people" as const, label: "People" }] : []),
+  { id: "people", label: "People" },
   { id: "manage", label: "Manage meeting" },
 ];
 function initials(value: string) { const words = value.trim().split(/\s+/).filter(Boolean); return (words.length > 1 ? `${words[0][0]}${words.at(-1)![0]}` : words[0]?.slice(0, 2) || "?").toLocaleUpperCase(); }
@@ -64,7 +74,8 @@ type PendingConfirmation =
   | { kind: "open"; file: File }
   | { kind: "remove"; topicId: string; topicTitle: string }
   | { kind: "transfer"; personName: string }
-  | { kind: "end" };
+  | { kind: "end" }
+  | { kind: "pair"; invite: string };
 
 function confirmationCopy(pending: PendingConfirmation, shared: boolean) {
   switch (pending.kind) {
@@ -73,6 +84,7 @@ function confirmationCopy(pending: PendingConfirmation, shared: boolean) {
     case "remove": return { title: `Remove “${pending.topicTitle}”?`, description: "This removes the topic and its notes from the current meeting.", action: "Remove topic" };
     case "transfer": return { title: `Transfer ownership to ${pending.personName}?`, description: "They will control meeting details, the record, and when collaboration ends. You will become a participant.", action: "Transfer ownership" };
     case "end": return { title: "End collaboration for everyone?", description: "Connected people will lose the live session. Download a Markdown copy first if you want to keep this meeting.", action: "End collaboration" };
+    case "pair": return { title: "Join this meeting?", description: "Joining replaces the current working copy when the other device connects. Save Markdown first if you want to keep your work.", action: "Join meeting" };
   }
 }
 
@@ -106,6 +118,9 @@ export function PrivateMeetingWorkspace() {
   const [hasSession, setHasSession] = useState(false);
   const [relayAvailable, setRelayAvailable] = useState(false);
   const [selectedOwner, setSelectedOwner] = useState("");
+  const [pairingInput, setPairingInput] = useState("");
+  const [pairingOutput, setPairingOutput] = useState("");
+  const [pairingSubmitted, setPairingSubmitted] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
   const sessionRef = useRef<PrivatePeerSession | null>(null);
   const mountedRef = useRef(true);
@@ -196,11 +211,51 @@ export function PrivateMeetingWorkspace() {
     finally { setJoining(false); }
   }
 
+  async function pairDevice(invite?: string) {
+    if (joining || sessionRef.current) return;
+    setJoining(true); setError(""); setMessage("");
+    try {
+      const { session, code } = await PrivatePeerSession.pairLocally(
+        invite === undefined ? meeting : null,
+        name,
+        (next) => { if (mountedRef.current) { setMeeting(next); setDirty(true); } },
+        (status) => {
+          if (!mountedRef.current) return;
+          setPeerStatus(status);
+          setSessionHost(status.owner);
+          setCollaborationOpen(status.connected > 0);
+        },
+        invite,
+      );
+      if (!mountedRef.current) { session.close(); return; }
+      sessionRef.current = session;
+      setHasSession(true);
+      setLocalPeerId(session.access.peerId);
+      setSessionHost(session.isOwner);
+      setPairingOutput(code);
+      setPairingInput("");
+      setPairingSubmitted(false);
+    } catch (cause) { setError(cause instanceof Error ? cause.message : "Could not pair these devices."); }
+    finally { setJoining(false); }
+  }
+
+  async function connectReply() {
+    if (!sessionRef.current || joining) return;
+    setJoining(true); setError("");
+    try {
+      await sessionRef.current.acceptLocalReply(pairingInput);
+      setPairingSubmitted(true);
+      setPairingInput("");
+    } catch (cause) { setError(cause instanceof Error ? cause.message : "Could not connect this device."); }
+    finally { setJoining(false); }
+  }
+
   function leaveCollaboration() {
     sessionRef.current?.close(); sessionRef.current = null;
     setIncomingInvite(false); setCollaborationOpen(false); setShareNeedsVerification(!sessionHost); setSessionHost(false); setLocalPeerId(""); setHasSession(false); setShareUrl(""); setQrUrl(""); setSelectedOwner(""); setPeerStatus({ connected: 0, peerChoices: [], ownerId: "", peers: 0, ready: true, owner: false, error: "" });
-    history.replaceState(null, "", "/meet");
-    setMessage("Collaboration ended in this tab. Download this copy to keep it."); setDirty(true);
+    setPairingInput(""); setPairingOutput(""); setPairingSubmitted(false);
+    if (!desktopMode) history.replaceState(null, "", "/meet");
+    setMessage(desktopMode ? "Collaboration ended. Save a Markdown copy to keep this meeting." : "Collaboration ended in this tab. Download this copy to keep it."); setDirty(true);
   }
 
   async function transferOwnership() {
@@ -237,6 +292,7 @@ export function PrivateMeetingWorkspace() {
     if (pending.kind === "remove") removeTopic(pending.topicId);
     if (pending.kind === "transfer") void transferOwnership();
     if (pending.kind === "end") void endCollaboration();
+    if (pending.kind === "pair") void pairDevice(pending.invite);
   }
 
   function change(next: PrivateMeeting) { if (hasSession && !sessionHost) return; sessionRef.current?.update(meeting, next); setMeeting(next); setDirty(true); setMessage(""); setError(""); }
@@ -450,6 +506,31 @@ export function PrivateMeetingWorkspace() {
       {identityReady && !confirmation && notice && <div className={`private-feedback${noticeError ? " private-feedback-error" : ""}`} role={noticeError ? "alert" : "status"} aria-live={noticeError ? "assertive" : "polite"}>{noticeError ? <AlertCircle size={19} aria-hidden="true" /> : <CheckCircle2 size={19} aria-hidden="true" />}<span>{notice}</span><button type="button" className="icon-button" aria-label="Dismiss notification" onClick={() => { setMessage(""); setError(""); }}><X size={16} /></button></div>}
       {identityReady && <div className="private-workspace-grid"><div className="private-workspace-main">
       <div className="private-tabbar"><div className="workspace-tabs" role="tablist" aria-label="Private meeting sections" onKeyDown={handleTabKey}>{privateTabs.map((tab) => <button type="button" role="tab" id={`private-tab-${tab.id}`} aria-controls={`private-panel-${tab.id}`} aria-selected={activeTab === tab.id} tabIndex={activeTab === tab.id ? 0 : -1} key={tab.id} onClick={() => selectTab(tab.id)}>{tab.label}</button>)}</div></div>
+      {desktopMode && <div className="private-tab-panel" role="tabpanel" id="private-panel-people" aria-labelledby="private-tab-people" hidden={activeTab !== "people"}>
+        <section className="private-panel" aria-labelledby="local-pairing-heading">
+          <div className="private-share-heading-row">
+            <h2 id="local-pairing-heading">Connect another device</h2>
+            {hasSession && <Button type="button" variant="secondary" onClick={sessionHost && peerStatus.connected ? () => setConfirmation({ kind: "end" }) : leaveCollaboration}>
+              {peerStatus.connected ? sessionHost ? "End collaboration" : "Leave collaboration" : "Cancel pairing"}
+            </Button>}
+          </div>
+          {!hasSession ? <div className="form-stack">
+            <p>Connect one other device running Agenduhs Local on the same network. Exchange codes directly with the person you trust. Codes contain connection details and expire after ten minutes.</p>
+            <div><Button type="button" disabled={joining} onClick={() => void pairDevice()}>Create invite</Button></div>
+            <label className="field-label">Invite code<textarea className="field" rows={3} maxLength={48_000} value={pairingInput} onChange={(event) => setPairingInput(event.target.value)} /></label>
+            <div><Button type="button" variant="secondary" disabled={joining || !pairingInput.trim()} onClick={() => setConfirmation({ kind: "pair", invite: pairingInput })}>Join with invite</Button></div>
+          </div> : peerStatus.connected ? <p role="status">Connected{peerStatus.peerChoices.length ? ` with ${peerStatus.peerChoices[0].name}` : ""}.{!peerStatus.ready && " Loading the meeting…"}</p> : <div className="form-stack">
+            <p role="status">{sessionHost && !pairingSubmitted ? "Send your invite code to the other device. Paste the reply here when they send it back." : sessionHost ? "Waiting for the other device to connect." : "Send this reply code back to the host to connect."}</p>
+            {(!sessionHost || !pairingSubmitted) && <label className="field-label">{sessionHost ? "Your invite code" : "Your reply code"}<textarea className="field" rows={3} readOnly value={pairingOutput} onFocus={(event) => event.currentTarget.select()} /></label>}
+            {sessionHost && !pairingSubmitted && <>
+              <label className="field-label">Reply code<textarea className="field" rows={3} maxLength={48_000} value={pairingInput} onChange={(event) => setPairingInput(event.target.value)} /></label>
+              <div><Button type="button" disabled={joining || !pairingInput.trim()} onClick={() => void connectReply()}>Connect device</Button></div>
+            </>}
+          </div>}
+          {joining && <p role="status">Preparing a direct connection…</p>}
+          {peerStatus.error && <p className="form-error" role="alert">{peerStatus.error}</p>}
+        </section>
+      </div>}
       {identityReady && (!hasSession || peerStatus.ready) && <>
       <div className="private-tab-panel" role="tabpanel" id="private-panel-agenda" aria-labelledby="private-tab-agenda" hidden={activeTab !== "agenda"}>
       <section className="private-agenda" aria-labelledby="private-agenda-heading"><div className="private-section-heading"><div><h2 id="private-agenda-heading">Agenda and record</h2><p>{canManage ? "Keep topic notes, decisions, and actions together." : "Add or edit your own topics before the meeting starts. The owner manages minutes and decisions."}</p></div>{(canManage || meeting.status === "planned") && <Button type="button" onClick={addTopic} disabled={meeting.topics.length >= 50}><Plus size={16} aria-hidden="true" /> Add topic</Button>}</div>

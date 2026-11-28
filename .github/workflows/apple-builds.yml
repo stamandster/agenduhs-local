@@ -1,0 +1,54 @@
+name: Apple builds
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  macos:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
+      - run: npm run tauri -- build --target universal-apple-darwin --bundles app
+      - run: |
+          app="$(find src-tauri/target/universal-apple-darwin/release/bundle/macos -maxdepth 1 -name '*.app' -print -quit)"
+          test -n "$app"
+          ditto -c -k --keepParent "$app" Agenduhs-Local-macOS.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Agenduhs-Local-macOS
+          path: Agenduhs-Local-macOS.zip
+          if-no-files-found: error
+
+  ios-simulator:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: rustup target add aarch64-apple-ios-sim
+      - run: npm run tauri -- ios init --ci --skip-targets-install
+      - run: |
+          plist="$(find src-tauri/gen/apple -name Info.plist -print -quit)"
+          test -n "$plist"
+          /usr/libexec/PlistBuddy -c 'Add :NSLocalNetworkUsageDescription string Agenduhs Local connects to another device on your network when you pair for a meeting.' "$plist"
+      - run: npm run tauri -- ios build --debug --target aarch64-sim --no-sign
+      - run: |
+          app="$(find src-tauri/gen/apple "$HOME/Library/Developer/Xcode/DerivedData" -type d -name '*.app' -path '*iphonesimulator*' -print -quit 2>/dev/null)"
+          test -n "$app"
+          ditto -c -k --keepParent "$app" Agenduhs-Local-iOS-Simulator.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Agenduhs-Local-iOS-Simulator
+          path: Agenduhs-Local-iOS-Simulator.zip
+          if-no-files-found: error

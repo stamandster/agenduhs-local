@@ -11,6 +11,48 @@ type GuestEdit = { type: "guest-edit"; action: "add"; topic: PrivateTopic } | { 
 const endpoint = "/api/private-sessions";
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
+const pairingPrefix = "agenduhs-pair-v1:";
+const pairingMinutes = 10 * 60_000;
+type Pairing = { id: string; guestId: string; expires: number; description: RTCSessionDescriptionInit };
+
+function readPairing(code: string, type: "offer" | "answer"): Pairing {
+  const trimmed = code.trim();
+  if (trimmed.length > 48_000 || !trimmed.startsWith(pairingPrefix)) throw new Error("Paste a complete pairing code.");
+  try {
+    const data = JSON.parse(decoder.decode(fromBase64url(trimmed.slice(pairingPrefix.length)))) as Pairing;
+    const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+    if (!uuid.test(data.id) || !uuid.test(data.guestId) || data.id === data.guestId || !Number.isSafeInteger(data.expires) ||
+        data.expires <= Date.now() || data.expires > Date.now() + pairingMinutes + 60_000 ||
+        data.description?.type !== type || typeof data.description.sdp !== "string" ||
+        !data.description.sdp.startsWith("v=0") || !data.description.sdp.includes("m=application") ||
+        /^m=(audio|video)/im.test(data.description.sdp)) {
+      throw new Error("Invalid pairing");
+    }
+    return data;
+  } catch { throw new Error("This pairing code is invalid or expired. Ask for a new code."); }
+}
+
+async function pairingCode(pc: RTCPeerConnection, id: string, guestId: string, expires: number) {
+  if (pc.iceGatheringState !== "complete") {
+    await new Promise<void>((resolve, reject) => {
+      function changed() {
+        if (pc.iceGatheringState !== "complete") return;
+        clearTimeout(timer);
+        pc.removeEventListener("icegatheringstatechange", changed);
+        resolve();
+      }
+      const timer = setTimeout(() => {
+        pc.removeEventListener("icegatheringstatechange", changed);
+        reject(new Error("Could not prepare the local connection. Check your network and try again."));
+      }, 12_000);
+      pc.addEventListener("icegatheringstatechange", changed);
+      changed();
+    });
+  }
+  const description = pc.localDescription?.toJSON();
+  if (!description?.sdp?.includes("a=candidate:")) throw new Error("No local network connection was found.");
+  return pairingPrefix + base64url(encoder.encode(JSON.stringify({ id, guestId, expires, description })));
+}
 
 function base64url(bytes: Uint8Array) {
   let text = "";
@@ -40,7 +82,8 @@ export class PrivatePeerSession {
   readonly doc = new Y.Doc();
   readonly inviteUrl: string;
   readonly localName: string;
-  private key: CryptoKey;
+  private key: CryptoKey | null;
+  private manual: { peerId: string; expires: number } | null = null;
   private peers = new Map<string, PeerConnection>();
   private timer: ReturnType<typeof setInterval> | null = null;
   private cursor = 0;
@@ -52,7 +95,7 @@ export class PrivatePeerSession {
   private onSnapshot: SnapshotHandler;
   private onStatus: StatusHandler;
 
-  private constructor(access: Access, secret: string, key: CryptoKey, localName: string, onSnapshot: SnapshotHandler, onStatus: StatusHandler) {
+  private constructor(access: Access, secret: string, key: CryptoKey | null, localName: string, onSnapshot: SnapshotHandler, onStatus: StatusHandler) {
     this.access = access; this.secret = secret; this.key = key; this.localName = localName; this.onSnapshot = onSnapshot; this.onStatus = onStatus; this.ownerId = access.hostPeerId;
     this.inviteUrl = `${location.origin}/meet?room=${encodeURIComponent(access.roomId)}#key=${secret}`;
     this.doc.on("update", (update: Uint8Array, origin: unknown) => {
@@ -60,6 +103,55 @@ export class PrivatePeerSession {
       if (snapshot) { this.ready = true; this.onSnapshot(snapshot); this.status(); }
       if (origin !== "remote" && this.isOwner) for (const peer of this.peers.values()) if (peer.channel?.readyState === "open") void this.sendUpdate(peer.channel, update);
     });
+  }
+
+  static async pairLocally(initial: PrivateMeeting | null, localName: string, onSnapshot: SnapshotHandler, onStatus: StatusHandler, invite?: string) {
+    const name = validName(localName);
+    const offer = invite === undefined ? null : readPairing(invite, "offer");
+    const roomId = offer?.id ?? crypto.randomUUID();
+    const expires = offer?.expires ?? Date.now() + pairingMinutes;
+    const hostPeerId = roomId;
+    const guestId = offer?.guestId ?? crypto.randomUUID();
+    const peerId = offer ? guestId : hostPeerId;
+    const remoteId = offer ? hostPeerId : guestId;
+    const session = new PrivatePeerSession({ roomId, peerId, hostPeerId, peerToken: "", iceServers: [], relayAvailable: false }, "", null, name, onSnapshot, onStatus);
+    session.manual = { peerId: remoteId, expires };
+    let pc: RTCPeerConnection;
+    try {
+      pc = new RTCPeerConnection({ iceServers: [] });
+      session.peers.set(remoteId, { pc, channel: null, name: "", pendingCandidates: [], pieces: new Map() });
+      pc.onconnectionstatechange = () => {
+        if (pc.connectionState === "failed" || pc.connectionState === "closed") {
+          session.error = "The local connection ended. Keep a copy of the meeting before leaving.";
+          session.closePeer(remoteId);
+        } else session.status();
+      };
+      if (offer) {
+        pc.ondatachannel = (event) => session.bindChannel(remoteId, event.channel);
+        await pc.setRemoteDescription(offer.description);
+        await pc.setLocalDescription(await pc.createAnswer());
+      } else {
+        if (!initial) throw new Error("Open a meeting before inviting someone.");
+        writePrivateMeeting(session.doc, initial);
+        session.bindChannel(remoteId, pc.createDataChannel("agenduhs-private", { ordered: true }));
+        await pc.setLocalDescription(await pc.createOffer());
+      }
+      const code = await pairingCode(pc, roomId, guestId, expires);
+      return { session, code };
+    } catch (cause) {
+      session.close();
+      throw cause;
+    }
+  }
+
+  async acceptLocalReply(code: string) {
+    if (!this.manual || !this.isOwner) throw new Error("Create an invite first.");
+    const reply = readPairing(code, "answer");
+    const pc = this.peers.get(this.manual.peerId)?.pc;
+    if (reply.id !== this.access.roomId || reply.guestId !== this.manual.peerId || reply.expires !== this.manual.expires || pc?.signalingState !== "have-local-offer") {
+      throw new Error("This reply does not match your current invite.");
+    }
+    await pc.setRemoteDescription(reply.description);
   }
 
   static async create(initial: PrivateMeeting, localName: string, onSnapshot: SnapshotHandler, onStatus: StatusHandler) {
@@ -109,12 +201,14 @@ export class PrivatePeerSession {
   }
 
   private async seal(to: string, value: SignalBody) {
+    if (!this.key) throw new Error("Private signaling is unavailable.");
     const iv = crypto.getRandomValues(new Uint8Array(12));
     const additionalData = encoder.encode(`${this.access.roomId}:${this.access.peerId}:${to}`);
     const ciphertext = await crypto.subtle.encrypt({ name: "AES-GCM", iv, additionalData }, this.key, encoder.encode(JSON.stringify(value)));
     return `${base64url(iv)}.${base64url(new Uint8Array(ciphertext))}`;
   }
   private async unseal(from: string, to: string, sealed: string): Promise<SignalBody> {
+    if (!this.key) throw new Error("Private signaling is unavailable.");
     const [iv, ciphertext] = sealed.split(".");
     const plaintext = await crypto.subtle.decrypt({ name: "AES-GCM", iv: fromBase64url(iv), additionalData: encoder.encode(`${this.access.roomId}:${from}:${to}`) }, this.key, fromBase64url(ciphertext));
     return JSON.parse(decoder.decode(plaintext)) as SignalBody;
@@ -254,6 +348,7 @@ export class PrivatePeerSession {
   }
   async endCollaboration() {
     if (!this.isOwner) throw new Error("Only the owner can end collaboration.");
+    if (this.manual) return;
     await request({ action: "end", roomId: this.access.roomId, peerId: this.access.peerId, peerToken: this.access.peerToken });
   }
   private closePeer(id: string) { const peer = this.peers.get(id); if (!peer) return; this.peers.delete(id); peer.channel?.close(); peer.pc.close(); this.status(); }
@@ -265,6 +360,6 @@ export class PrivatePeerSession {
     if (this.timer) clearInterval(this.timer);
     for (const id of this.peers.keys()) this.closePeer(id);
     this.doc.destroy();
-    void fetch(endpoint, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "leave", roomId: this.access.roomId, peerId: this.access.peerId, peerToken: this.access.peerToken }), keepalive: true }).catch(() => {});
+    if (!this.manual) void fetch(endpoint, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "leave", roomId: this.access.roomId, peerId: this.access.peerId, peerToken: this.access.peerToken }), keepalive: true }).catch(() => {});
   }
 }

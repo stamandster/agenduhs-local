@@ -1,12 +1,17 @@
 [package]
 name = "agenduhs-local"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2021"
 license = "MIT"
+
+[lib]
+name = "agenduhs_local"
+crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
 tauri = { version = "2", features = [] }
-rfd = "0.15"
+tauri-plugin-dialog = "2"
+tauri-plugin-fs = "2"

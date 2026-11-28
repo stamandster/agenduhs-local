@@ -1,0 +1,6 @@
+{
+  "identifier": "meeting-files",
+  "description": "Save meeting records to paths selected in the native save dialog.",
+  "windows": ["main"],
+  "permissions": ["dialog:allow-save", "fs:allow-write-file"]
+}

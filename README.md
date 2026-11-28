@@ -10,6 +10,19 @@ Download **Agenduhs-Local.exe** from [Releases](https://github.com/stamandster/a
 
 The executable is unsigned. Save a Markdown copy before closing the app to keep your work.
 
+### Connect two devices on the same network
+
+1. On the host device, open **People → Create invite** and send the invite code to the other person.
+2. In Agenduhs Local on the other device, open **People**, paste the invite code, and choose **Join with invite**. Send the reply code back to the host.
+3. On the host device, paste the reply and choose **Connect device**. Keep both apps open while you work.
+
+Codes expire after ten minutes and contain network connection details. Share them directly with the person you trust. The meeting travels through an encrypted WebRTC connection between the two devices. No public signaling server or relay is used. The host manages the meeting record, and the guest can add and edit their own topics before the meeting starts and vote in open polls. Networks that isolate devices may prevent a connection.
+
+### Other platform builds
+
+- Android can be built with the Android SDK, NDK, and Java. Run `npm run tauri -- android init --ci` and then `npm run tauri -- android build --debug --apk --target aarch64` for a test APK. Google Play distribution needs a release signing key.
+- The [Apple builds workflow](https://github.com/stamandster/agenduhs-local/actions/workflows/apple-builds.yml) builds a universal macOS app and an iOS simulator app on macOS. Public macOS distribution needs signing and notarization. Installing on a physical iPhone requires Apple signing and provisioning.
+
 ### Build the desktop app
 
 Install the [Tauri build prerequisites](https://v2.tauri.app/start/prerequisites/), run `npm ci`, then run `npm run desktop:build` from the Visual Studio Developer PowerShell. The executable is at `src-tauri/target/release/agenduhs-local.exe`. The Rust app embeds the shared meeting interface and assets.
