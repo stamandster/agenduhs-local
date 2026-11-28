@@ -20,7 +20,7 @@ Codes expire after ten minutes and contain network connection details. Share the
 
 ### Other platform builds
 
-- Android can be built with the Android SDK, NDK, and Java. Run `npm run tauri -- android init --ci` and then `npm run tauri -- android build --debug --apk --target aarch64` for a test APK. Google Play distribution needs a release signing key.
+- Android can be built with the Android SDK, NDK, and Java. Run `npm run tauri -- android init --ci`, `npm run android:prepare`, then `npm run tauri -- android build --debug --apk --target aarch64` for a test APK. On Android 17 and later, the app asks for local network access when you start pairing. Google Play distribution needs a release signing key.
 - The [Apple builds workflow](https://github.com/stamandster/agenduhs-local/actions/workflows/apple-builds.yml) builds a universal macOS app and an iOS simulator app on macOS. Public macOS distribution needs signing and notarization. Installing on a physical iPhone requires Apple signing and provisioning.
 
 ### Build the desktop app

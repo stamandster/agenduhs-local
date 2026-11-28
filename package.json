@@ -15,6 +15,7 @@
     "test:collaboration": "node scripts/collaboration-check.mjs",
     "test:portable": "node scripts/portable-smoke.mjs",
     "tauri": "tauri",
+    "android:prepare": "node scripts/prepare-android.mjs",
     "desktop:frontend": "vite build",
     "desktop:build": "tauri build --no-bundle"
   },

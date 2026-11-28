@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { invoke, isTauri } from "@tauri-apps/api/core";
 import Image from "next/image";
 import QRCode from "qrcode";
 import { AlertCircle, ArrowDown, ArrowRight, ArrowUp, CheckCircle2, Clock3, Copy, Download, FileUp, Plus, Trash2, UserPlus, X } from "lucide-react";
@@ -215,6 +216,9 @@ export function PrivateMeetingWorkspace() {
     if (joining || sessionRef.current) return;
     setJoining(true); setError(""); setMessage("");
     try {
+      if (isTauri() && !(await invoke<boolean>("allow_local_pairing"))) {
+        throw new Error("Allow local network access in your device settings to connect another device.");
+      }
       const { session, code } = await PrivatePeerSession.pairLocally(
         invite === undefined ? meeting : null,
         name,
@@ -237,6 +241,13 @@ export function PrivateMeetingWorkspace() {
       setPairingSubmitted(false);
     } catch (cause) { setError(cause instanceof Error ? cause.message : "Could not pair these devices."); }
     finally { setJoining(false); }
+  }
+
+  async function copyPairingCode() {
+    try {
+      await navigator.clipboard.writeText(pairingOutput);
+      setMessage("Pairing code copied.");
+    } catch { setError("Select the code and copy it using your device’s copy command."); }
   }
 
   async function connectReply() {
@@ -521,7 +532,10 @@ export function PrivateMeetingWorkspace() {
             <div><Button type="button" variant="secondary" disabled={joining || !pairingInput.trim()} onClick={() => setConfirmation({ kind: "pair", invite: pairingInput })}>Join with invite</Button></div>
           </div> : peerStatus.connected ? <p role="status">Connected{peerStatus.peerChoices.length ? ` with ${peerStatus.peerChoices[0].name}` : ""}.{!peerStatus.ready && " Loading the meeting…"}</p> : <div className="form-stack">
             <p role="status">{sessionHost && !pairingSubmitted ? "Send your invite code to the other device. Paste the reply here when they send it back." : sessionHost ? "Waiting for the other device to connect." : "Send this reply code back to the host to connect."}</p>
-            {(!sessionHost || !pairingSubmitted) && <label className="field-label">{sessionHost ? "Your invite code" : "Your reply code"}<textarea className="field" rows={3} readOnly value={pairingOutput} onFocus={(event) => event.currentTarget.select()} /></label>}
+            {(!sessionHost || !pairingSubmitted) && <>
+              <label className="field-label">{sessionHost ? "Your invite code" : "Your reply code"}<textarea className="field" rows={3} readOnly value={pairingOutput} onFocus={(event) => event.currentTarget.select()} /></label>
+              <div><Button type="button" variant="secondary" onClick={() => void copyPairingCode()}>Copy code</Button></div>
+            </>}
             {sessionHost && !pairingSubmitted && <>
               <label className="field-label">Reply code<textarea className="field" rows={3} maxLength={48_000} value={pairingInput} onChange={(event) => setPairingInput(event.target.value)} /></label>
               <div><Button type="button" disabled={joining || !pairingInput.trim()} onClick={() => void connectReply()}>Connect device</Button></div>
