@@ -10,10 +10,17 @@ import { verifyTurnstileToken } from "@/lib/turnstile";
 export const runtime = "nodejs";
 const noStore = { "Cache-Control": "private, no-store" };
 const accessCookie = "agenduhs_private_access";
+const portableMode = process.env.NEXT_PUBLIC_AGENDUHS_PORTABLE === "1" && process.env.AGENDUHS_PORTABLE_MODE === "1";
+const iceServers = (peerId: string) => portableMode ? { iceServers: [], relayAvailable: false } : privateIceServers(peerId);
 const validId = (value: unknown): value is string => typeof value === "string" && /^[0-9a-f-]{36}$/.test(value);
 const error = (message: string, status: number) => NextResponse.json({ error: message }, { status, headers: noStore });
 
+function acceptsHost(request: Request) {
+  return !portableMode || request.headers.get("host") === `127.0.0.1:${process.env.PORT}`;
+}
+
 export async function GET(request: Request) {
+  if (!acceptsHost(request)) return error("Invalid request host.", 403);
   const url = new URL(request.url);
   const roomId = url.searchParams.get("room");
   const peerId = url.searchParams.get("peer");
@@ -25,7 +32,7 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
-  if (!sameOrigin(request)) return error("Invalid request origin.", 403);
+  if (!acceptsHost(request) || !sameOrigin(request)) return error("Invalid request origin.", 403);
   const bytes = await limitedBody(request, 36_000);
   if (!bytes) return error("Request is too large.", 413);
   let body: Record<string, unknown>;
@@ -36,6 +43,7 @@ export async function POST(request: Request) {
   } catch { return error("Invalid session request.", 400); }
   const address = clientAddress(request) ?? "unknown";
   if (body.action === "verify") {
+    if (portableMode) return error("Verification is not used in the portable app.", 404);
     const verification = await verifyTurnstileToken(body.turnstileToken, address === "unknown" ? null : address);
     if (verification === "unavailable") return error("Verification is unavailable right now. Please try again later.", 503);
     if (verification === "invalid") return error("Verification failed or expired. Please try again.", 400);
@@ -44,14 +52,14 @@ export async function POST(request: Request) {
     return response;
   }
   if (body.action === "create") {
-    if (!hasPrivateAccess((await cookies()).get(accessCookie)?.value)) return error("Verify before sharing a private meeting.", 403);
+    if (!portableMode && !hasPrivateAccess((await cookies()).get(accessCookie)?.value)) return error("Verify before sharing a private meeting.", 403);
     const created = createPrivateRoom(address);
-    return created ? NextResponse.json({ ...created, ...privateIceServers(created.peerId) }, { status: 201, headers: noStore }) : error("Private session limit reached. Try again later.", 429);
+    return created ? NextResponse.json({ ...created, ...iceServers(created.peerId) }, { status: 201, headers: noStore }) : error("Private session limit reached. Try again later.", 429);
   }
   if (!validId(body.roomId)) return error("Invalid room.", 400);
   if (body.action === "join") {
     const joined = joinPrivateRoom(body.roomId, address);
-    return joined ? NextResponse.json({ ...joined, ...privateIceServers(joined.peerId) }, { status: 201, headers: noStore }) : error("This invite has expired or the room is full.", 410);
+    return joined ? NextResponse.json({ ...joined, ...iceServers(joined.peerId) }, { status: 201, headers: noStore }) : error("This invite has expired or the room is full.", 410);
   }
   if (!validId(body.peerId) || typeof body.peerToken !== "string" || body.peerToken.length !== 43) return error("Invalid peer access.", 403);
   if (body.action === "signal" && validId(body.to) && typeof body.sealed === "string") {

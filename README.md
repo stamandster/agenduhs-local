@@ -4,11 +4,15 @@ A private meeting workspace you open in a browser. Build an agenda, invite up to
 
 ![Agenduhs Local landing page](docs/screenshots/landing.png)
 
-## Try it
+## Run it on Windows
 
-Open the hosted site and choose **Try an example meeting**. The sample has four agenda items, minutes, a decision, an action, and a draft poll. You can edit it without verification. To start a new meeting or invite people, enter your name and complete human verification.
+1. Download **Agenduhs-Local-Windows-x64.zip** from [Releases](https://github.com/stamandster/agenduhs-local/releases/latest).
+2. Extract the ZIP and double-click **Start Agenduhs Local.cmd**. The meeting opens in your usual browser. Enter your name to start.
+3. Keep the launcher window open while you work. Download a Markdown copy before closing the browser tab or stopping the app.
 
-The standalone deployment is pending. You can [try the current private meeting workflow on Agenduhs](https://agenduhs.com/private-meeting?utm_source=github&utm_medium=referral&utm_campaign=agenduhs-local) now. The example mode shown in the screenshots belongs to this standalone repo.
+The package includes everything it needs for Windows x64. You can create meetings, open Markdown records, and export Markdown, PDF, and DOCX offline. The launcher runs a small server that accepts connections only from your own computer. Invite links in this package work in other browser tabs on the same computer.
+
+To explore a filled-in meeting, choose **Try an example meeting** from the Agenduhs Local home page. The sample includes four agenda topics, minutes, a decision, an action, and a draft poll. For collaboration across devices, use the [private meeting workflow on Agenduhs](https://agenduhs.com/private-meeting?utm_source=github&utm_medium=referral&utm_campaign=agenduhs-local).
 
 ![Example meeting workspace](docs/screenshots/workspace.png)
 
@@ -22,7 +26,9 @@ The standalone deployment is pending. You can [try the current private meeting w
 
 ## Where data goes
 
-The app does **not** store the agenda or minutes on its server. For collaboration, its server briefly holds room IDs, peer access tokens, and encrypted connection messages in memory. A TURN relay may carry encrypted traffic where direct peer connections fail. Participants on direct connections may see each other's network addresses. Cloudflare Turnstile verifies meeting creators and receives verification data. Anyone with the complete invite link can join; names are self-reported. Downloaded copies cannot be recalled. See the site's `/privacy` page for the full explanation.
+The Windows package skips Cloudflare verification. Starting and working in a meeting uses no public server. If you open an invite in another tab, the two tabs exchange meeting content over WebRTC and use only the local process to exchange connection details.
+
+For a separately hosted copy, the server briefly holds room IDs, peer access tokens, and encrypted connection messages in memory. A TURN relay may carry encrypted traffic where direct peer connections fail. Participants on direct connections may see each other's network addresses. Cloudflare Turnstile verifies meeting creators and receives verification data. Anyone with the complete invite link can join. Names are self-reported. See the site's `/privacy` page for details.
 
 This is not a substitute for independently audited end-to-end encrypted document storage. Keep a Markdown backup before closing the tab. The project does not provide audio or video conferencing.
 
@@ -36,11 +42,9 @@ Requires Node.js 22 or later for the operator. Visitors only need a modern brows
 
 For production, run `npm run build` then `npm run start` behind HTTPS. Deploy as **one Node process**. Rooms and verification tokens are held in process memory, so multiple independent instances will not share collaboration state. Configure a TURN service if people must connect through restrictive networks. HTTPS is required for dependable WebRTC and clipboard access on remote devices.
 
-## Hosted web release
+## Build the portable Windows package
 
-`render.yaml` prepares a single Node web service. Once connected to a Render account, it builds from this repository and gives visitors a public HTTPS link; visitors do not need Node or a GitHub account. The deployment asks for a Cloudflare Turnstile site key and matching secret. Create a production widget for the exact hosted domain (and any later custom domain); do not use Cloudflare's test keys in production. Both variables must be present before the build so the client widget and server verification match.
-
-The Blueprint selects Render's free plan to make an initial public preview possible without a paid service. Render can suspend a free service after 15 minutes without incoming traffic and may restart it. Connected browsers poll the signaling service while collaboration is open, but a restart still ends active invitations because room state lives only in that process. Everyone should download a Markdown copy before leaving. For a dependable public release, move the service to an always-on plan while keeping it at one instance. Do not scale to multiple instances without replacing the in-memory signaling store.
+On Windows x64, run `npm ci`, set `AGENDUHS_PORTABLE_BUILD=1` and `NEXT_PUBLIC_AGENDUHS_PORTABLE=1` in your build environment, then run `npm run build`. Run `node scripts/package-windows.mjs <extracted-official-node-zip-directory>` with the official Node.js Windows x64 ZIP extracted locally. This copies the app and runtime to `dist/Agenduhs Local`. Run `npm run test:portable` and ZIP the resulting folder for distribution.
 
 ## Markdown file format
 

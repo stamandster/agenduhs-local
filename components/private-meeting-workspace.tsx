@@ -15,6 +15,8 @@ import { PrivatePeerSession } from "@/lib/private-peer-session";
 import { privateMeetingDocx, privateMeetingPdf } from "@/lib/private-meeting-export";
 import { examplePrivateMeeting } from "@/lib/private-example";
 
+const portableMode = process.env.NEXT_PUBLIC_AGENDUHS_PORTABLE === "1";
+
 function fileStem(title: string) {
   return title.normalize("NFKD").replace(/[^a-zA-Z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 55) || "private-meeting";
 }
@@ -114,7 +116,7 @@ export function PrivateMeetingWorkspace() {
   }, []);
 
   useEffect(() => {
-    if (!hasSession || !sessionHost || !shareUrl || qrUrl) return;
+    if (portableMode || !hasSession || !sessionHost || !shareUrl || qrUrl) return;
     let active = true;
     void QRCode.toDataURL(shareUrl, { width: 220, margin: 2 }).then((url) => { if (active) setQrUrl(url); });
     return () => { active = false; };
@@ -132,14 +134,14 @@ export function PrivateMeetingWorkspace() {
     setName(enteredName); setError("");
     if (!incomingInvite) {
       if (exampleMode) {
-        setMeeting(examplePrivateMeeting(enteredName)); setLocalVoterId(crypto.randomUUID()); setIdentityReady(true); setDirty(true); setShareNeedsVerification(true);
+        setMeeting(examplePrivateMeeting(enteredName)); setLocalVoterId(crypto.randomUUID()); setIdentityReady(true); setDirty(true); setShareNeedsVerification(!portableMode);
         history.replaceState(null, "", "/meet");
         return;
       }
-      if (!turnstileToken) { setError("Complete the verification before continuing."); return; }
+      if (!portableMode && !turnstileToken) { setError("Complete the verification before continuing."); return; }
       setJoining(true);
       try {
-        await verifyPrivateAccess(turnstileToken);
+        if (!portableMode) await verifyPrivateAccess(turnstileToken);
         setMeeting(newPrivateMeeting(enteredName)); setLocalVoterId(crypto.randomUUID()); setIdentityReady(true); setDirty(true);
       } catch (cause) { setError(cause instanceof Error ? cause.message : "Could not verify private meeting access."); }
       finally { setJoining(false); setTurnstileToken(""); setTurnstileResetKey((value) => value + 1); }
@@ -379,12 +381,12 @@ export function PrivateMeetingWorkspace() {
   }
 
   return <>
-    <Dialog open={routeReady && !identityReady} onOpenChange={() => {}} dismissible={false} title={incomingInvite ? "Join private meeting" : exampleMode ? "Try an example meeting" : "Create private meeting"} description={incomingInvite ? "Enter the name others will see while you are connected." : exampleMode ? "Enter your name to open an editable sample. Verification is needed only if you invite others." : "Enter your name and complete verification to start a private meeting."}>
+    <Dialog open={routeReady && !identityReady} onOpenChange={() => {}} dismissible={false} title={incomingInvite ? "Join private meeting" : exampleMode ? "Try an example meeting" : "Create private meeting"} description={incomingInvite ? "Enter the name others will see while you are connected." : exampleMode ? portableMode ? "Enter your name to open an editable sample." : "Enter your name to open an editable sample. Verification is needed only if you invite others." : portableMode ? "Enter your name to start a private meeting on this device." : "Enter your name and complete verification to start a private meeting."}>
       <form className="form-stack" onSubmit={(event) => { event.preventDefault(); void enterPrivateMeeting(); }}>
         <label className="field-label">Your name<input autoFocus className="field" autoComplete="name" maxLength={80} required value={name} onChange={(event) => setName(event.target.value)} /></label>
-        {!incomingInvite && !exampleMode && <TurnstileWidget onToken={setTurnstileToken} resetKey={turnstileResetKey} />}
+        {!portableMode && !incomingInvite && !exampleMode && <TurnstileWidget onToken={setTurnstileToken} resetKey={turnstileResetKey} />}
         {error && <p className="form-error" role="alert">{error}</p>}
-        <Button type="submit" disabled={joining || !name.trim() || (!incomingInvite && !exampleMode && !turnstileToken)}>{joining ? incomingInvite ? "Joining…" : "Verifying…" : incomingInvite ? "Join meeting" : exampleMode ? "Open example" : "Create meeting"} <ArrowRight size={16} aria-hidden="true" /></Button>
+        <Button type="submit" disabled={joining || !name.trim() || (!portableMode && !incomingInvite && !exampleMode && !turnstileToken)}>{joining ? incomingInvite ? "Joining…" : portableMode ? "Opening…" : "Verifying…" : incomingInvite ? "Join meeting" : exampleMode ? "Open example" : "Create meeting"} <ArrowRight size={16} aria-hidden="true" /></Button>
       </form>
     </Dialog>
     <Dialog open={!!confirmation} onOpenChange={(open) => { if (!open) setConfirmation(null); }} title={confirmCopy?.title || "Confirm action"} description={confirmCopy?.description}>
@@ -407,7 +409,7 @@ export function PrivateMeetingWorkspace() {
             </button>
           </div>}
         </div>
-        {identityReady && <div className="private-heading-actions"><span className={`status-pill status-${meeting.status === "planned" ? "pre-meeting" : meeting.status === "live" ? "in-progress" : "completed"}`}>{meeting.status === "planned" ? "Planned" : meeting.status === "live" ? "In progress" : "Completed"}</span><Button type="button" variant="secondary" onClick={openPeople}><UserPlus size={16} aria-hidden="true" /> {canManage ? "Invite people" : "View people"}</Button></div>}
+        {identityReady && <div className="private-heading-actions"><span className={`status-pill status-${meeting.status === "planned" ? "pre-meeting" : meeting.status === "live" ? "in-progress" : "completed"}`}>{meeting.status === "planned" ? "Planned" : meeting.status === "live" ? "In progress" : "Completed"}</span><Button type="button" variant="secondary" onClick={openPeople}><UserPlus size={16} aria-hidden="true" /> {canManage && !portableMode ? "Invite people" : "View people"}</Button></div>}
       </section>
       {identityReady && <div className="private-warning" role="note"><strong>Download before you leave.</strong> Closing this tab clears its working copy. {collaborationOpen && "Others may keep their copies. "}Check that each Markdown download completes, and keep an older revision for recovery.</div>}
       {identityReady && !confirmation && notice && <div className={`private-feedback${noticeError ? " private-feedback-error" : ""}`} role={noticeError ? "alert" : "status"} aria-live={noticeError ? "assertive" : "polite"}>{noticeError ? <AlertCircle size={19} aria-hidden="true" /> : <CheckCircle2 size={19} aria-hidden="true" />}<span>{notice}</span><button type="button" className="icon-button" aria-label="Dismiss notification" onClick={() => { setMessage(""); setError(""); }}><X size={16} /></button></div>}
@@ -442,9 +444,9 @@ export function PrivateMeetingWorkspace() {
           <div className="private-share-section" aria-labelledby="private-share-heading"><div className="private-share-heading-row"><h3 id="private-share-heading">Share this meeting</h3>{hasSession ? <Button type="button" variant="secondary" onClick={sessionHost ? () => setConfirmation({ kind: "end" }) : leaveCollaboration}>{sessionHost ? "End collaboration" : "Leave collaboration"}</Button> : !shareNeedsVerification && <Button type="button" disabled={joining} onClick={() => void startCollaboration()}>{joining ? "Starting collaboration…" : "Start collaboration"} <ArrowRight size={16} aria-hidden="true" /></Button>}</div><div className="private-share-content">
           {hasSession ? <>
             <p role="status">{peerStatus.connected ? `${peerStatus.connected} other ${peerStatus.connected === 1 ? "browser" : "browsers"} connected` : "Waiting for another browser to connect."}{!peerStatus.ready && " Loading the shared meeting…"}</p>
-            {sessionHost && <><p>This invite stays active while collaboration is open and the owner remains connected. Up to 15 browsers can join. Anyone with the complete link can read the meeting and submit their own topics.</p><div className="private-share-link"><input className="field" readOnly value={shareUrl} aria-label="Private collaboration invite link" /><Button type="button" variant="secondary" onClick={() => void navigator.clipboard.writeText(shareUrl).then(() => setMessage("Invite link copied.")).catch(() => setError("Could not copy the link. Select and copy it instead."))}><Copy size={16} aria-hidden="true" /> Copy link</Button></div><div className="private-qr-container">{qrUrl ? <Image className="private-qr" src={qrUrl} alt="QR code for the private collaboration invite" width={220} height={220} unoptimized /> : <span role="status">Generating QR code…</span>}</div>{peerStatus.peerChoices.length > 0 && <div className="private-owner-transfer"><label className="field-label">New owner<select className="field" value={selectedOwner} onChange={(event) => setSelectedOwner(event.target.value)}><option value="">Choose a connected person</option>{peerStatus.peerChoices.map((peer) => <option key={peer.id} value={peer.id}>{peer.name}</option>)}</select></label><Button type="button" variant="secondary" disabled={!selectedOwner} onClick={() => setConfirmation({ kind: "transfer", personName: peerStatus.peerChoices.find((peer) => peer.id === selectedOwner)?.name || "this person" })}>Transfer ownership</Button></div>}</>}
+            {sessionHost && <><p>{portableMode ? "Copy this link into another browser tab on this computer." : "This invite stays active while collaboration is open and the owner remains connected. Up to 15 browsers can join. Anyone with the complete link can read the meeting and submit their own topics."}</p><div className="private-share-link"><input className="field" readOnly value={shareUrl} aria-label="Private collaboration invite link" /><Button type="button" variant="secondary" onClick={() => void navigator.clipboard.writeText(shareUrl).then(() => setMessage("Invite link copied.")).catch(() => setError("Could not copy the link. Select and copy it instead."))}><Copy size={16} aria-hidden="true" /> Copy link</Button></div>{!portableMode && <div className="private-qr-container">{qrUrl ? <Image className="private-qr" src={qrUrl} alt="QR code for the private collaboration invite" width={220} height={220} unoptimized /> : <span role="status">Generating QR code…</span>}</div>}{peerStatus.peerChoices.length > 0 && <div className="private-owner-transfer"><label className="field-label">New owner<select className="field" value={selectedOwner} onChange={(event) => setSelectedOwner(event.target.value)}><option value="">Choose a connected person</option>{peerStatus.peerChoices.map((peer) => <option key={peer.id} value={peer.id}>{peer.name}</option>)}</select></label><Button type="button" variant="secondary" disabled={!selectedOwner} onClick={() => setConfirmation({ kind: "transfer", personName: peerStatus.peerChoices.find((peer) => peer.id === selectedOwner)?.name || "this person" })}>Transfer ownership</Button></div>}</>}
             {!relayAvailable && <p>Direct connections may fail on some restricted networks. Participants may see each other’s network addresses.</p>}
-          </> : shareNeedsVerification ? <><p>Complete verification to share this local copy with others.</p><div className="private-share-verification"><TurnstileWidget onToken={setTurnstileToken} resetKey={turnstileResetKey} />{error && <p className="form-error" role="alert">{error}</p>}<Button type="button" disabled={joining || !turnstileToken} onClick={() => void verifySharing()}>{joining ? "Verifying…" : "Verify to share"} <ArrowRight size={16} aria-hidden="true" /></Button></div></> : <p>Invite up to 14 others by link or QR code. The invite remains active until the owner ends collaboration or closes their tab. Participants can add and edit their own topics before the meeting starts.</p>}
+          </> : shareNeedsVerification ? <><p>Complete verification to share this local copy with others.</p><div className="private-share-verification"><TurnstileWidget onToken={setTurnstileToken} resetKey={turnstileResetKey} />{error && <p className="form-error" role="alert">{error}</p>}<Button type="button" disabled={joining || !turnstileToken} onClick={() => void verifySharing()}>{joining ? "Verifying…" : "Verify to share"} <ArrowRight size={16} aria-hidden="true" /></Button></div></> : <p>{portableMode ? "Open the invite in another browser tab on this computer. Other devices cannot use this local-only link. The invite stays active until you end collaboration or close this app." : "Invite up to 14 others by link or QR code. The invite remains active until the owner ends collaboration or closes their tab. Participants can add and edit their own topics before the meeting starts."}</p>}
           {peerStatus.error && <p className="form-error" role="alert">{peerStatus.error}</p>}
           </div></div></section>
         </div>

@@ -12,7 +12,8 @@
     "sync:styles": "node scripts/extract-local-css.mjs",
     "test:ui": "node scripts/capture-and-check.mjs",
     "test:api": "node scripts/private-session-smoke.mjs",
-    "test:collaboration": "node scripts/collaboration-check.mjs"
+    "test:collaboration": "node scripts/collaboration-check.mjs",
+    "test:portable": "node scripts/portable-smoke.mjs"
   },
   "dependencies": {
     "@pdf-lib/fontkit": "^1.1.1",
