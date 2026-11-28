@@ -44,8 +44,14 @@ jobs:
           /usr/libexec/PlistBuddy -c 'Add :NSLocalNetworkUsageDescription string Agenduhs Local connects to another device on your network when you pair for a meeting.' "$plist"
       - run: npm run tauri -- ios build --debug --target aarch64-sim --no-sign
       - run: |
-          app="$(find src-tauri/gen/apple "$HOME/Library/Developer/Xcode/DerivedData" -type d -name '*.app' -path '*iphonesimulator*' -print -quit 2>/dev/null)"
-          test -n "$app"
+          roots=(src-tauri/gen/apple src-tauri/target)
+          derived="$HOME/Library/Developer/Xcode/DerivedData"
+          if [[ -d "$derived" ]]; then roots+=("$derived"); fi
+          app="$(find "${roots[@]}" -type d -iname 'agenduhs*.app' -print -quit)"
+          if [[ -z "$app" ]]; then
+            find "${roots[@]}" \( -iname '*.app' -o -iname '*.ipa' \) -print
+            exit 1
+          fi
           ditto -c -k --keepParent "$app" Agenduhs-Local-iOS-Simulator.zip
       - uses: actions/upload-artifact@v4
         with:

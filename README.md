@@ -6,7 +6,7 @@ A private meeting workspace you open in a browser. Build an agenda, invite up to
 
 ## Windows desktop app
 
-Download **Agenduhs-Local.exe** from [Releases](https://github.com/stamandster/agenduhs-local/releases/latest) and double-click it. Agenduhs Local opens in its own app window. Windows x64 with WebView2 is required. The app works offline without a Node runtime or a server. It opens and saves the same Markdown meeting files as Agenduhs and exports PDF and DOCX through the Windows Save As dialog. Live collaboration is available in the web edition.
+Download the Windows executable from [Releases](https://github.com/stamandster/agenduhs-local/releases) and double-click it. Agenduhs Local opens in its own app window. Windows x64 with WebView2 is required. The app works offline without a Node runtime or a server. It opens and saves the same Markdown meeting files as Agenduhs and exports PDF and DOCX through the Windows Save As dialog. The 0.3 preview adds direct pairing on the same network.
 
 The executable is unsigned. Save a Markdown copy before closing the app to keep your work.
 
